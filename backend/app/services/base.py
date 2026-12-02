@@ -114,6 +114,24 @@ CROSS_REF_MAP: dict[str, dict[str, Any]] = {
         "parent_field": "仪器编号",
         "child_key": "仪器编号",
     },
+    "seal_register": {
+        "parent": None,
+        "parent_label": None,
+        "parent_field": "报告编号",
+        "child_key": "附件袋号",
+    },
+    "proxy_pickup": {
+        "parent": "survey_report",
+        "parent_label": "授权报告",
+        "parent_field": "报告编号",
+        "child_key": "代领编号",
+    },
+    "pickup_return": {
+        "parent": "proxy_pickup",
+        "parent_label": "关联代领",
+        "parent_field": "代领编号",
+        "child_key": "回执编号",
+    },
     "seismic_survey": {
         "parent": "borehole_record",
         "parent_label": "测线编号",
@@ -142,6 +160,8 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    ACTION_FIELDS: dict[str, list[str]] = {}
+    ACTION_METHODS: dict[str, str] = {}
 
     # ------------ 基础 CRUD ------------
 
@@ -204,11 +224,20 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        values = values or {}
+        method_name = self.ACTION_METHODS.get(action)
+        if method_name:
+            method = getattr(self, method_name)
+            return method(entry_id, values)
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, values)
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self, entry_id: int, action: str, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
@@ -216,9 +245,18 @@ class BaseModuleService:
         if target is None:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
 
+        # 动作附带的表单值（例如代领回执编号、接收方式），先并入记录供约束校验；
+        # 约束不通过时回滚这些临时写入。
+        snapshot = dict(entry)
+        for field in self.ACTION_FIELDS.get(action, []):
+            if field in values:
+                entry[field] = values[field]
+
         # 跨模块操作前约束检查
         constraint_err = self._check_cross_constraint(entry, action, target)
         if constraint_err:
+            entry.clear()
+            entry.update(snapshot)
             return None, constraint_err
 
         hold = self.ACTION_HOLD
@@ -232,8 +270,9 @@ class BaseModuleService:
             ):
                 return None, hold["message"]
 
-        entry["status"] = target
-        entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
+        # 动作附带的表单值已在约束校验前并入记录。
+        entry["status"] = entry.pop("_status_override", None) or target
+        entry["pending"] = entry["status"] not in ("已确认", "已通过", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
 
         # 动作后副作用：联动上一级模块状态

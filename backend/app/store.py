@@ -1,4 +1,9 @@
-"""Durable module records; a write transaction holds its snapshot through validation."""
+"""Durable module records; a write transaction holds its snapshot through validation.
+
+同一事务里可以同时改动多个模块（例如确认归档后联动代领与封签记录）：
+事务对象缓存已读取的模块数据，退出时统一写回，避免在 SQLite 写锁上再开
+第二个写连接。
+"""
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -8,6 +13,20 @@ from pathlib import Path
 import sqlite3
 
 from app.seed import SEED_ROWS
+
+
+class _Transaction:
+    __slots__ = ("db", "records", "dirty")
+
+    def __init__(self, db):
+        self.db = db
+        self.records: dict[str, list] = {}
+        self.dirty: set[str] = set()
+
+    def load(self, module):
+        if module not in self.records:
+            self.records[module] = Store.read(self.db, module)
+        return self.records[module]
 
 
 class Store:
@@ -32,16 +51,29 @@ class Store:
 
     @contextmanager
     def edit(self, module):
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+        existing = self.active.get()
+        if existing is not None:
+            # 已经在事务里：复用同一个连接，退出时由最外层统一提交。
+            existing.load(module)
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+            finally:
+                existing.dirty.add(module)
+            return
+
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            tx = _Transaction(db)
+            token = self.active.set(tx)
+            try:
+                tx.load(module)
+                yield
+                tx.dirty.add(module)
+                for name in sorted(tx.dirty):
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(tx.records[name], ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -58,8 +90,7 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            return active.load(module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

@@ -23,6 +23,9 @@ from app.services.borehole_record import BoreholeRecordService
 from app.services.survey_report import SurveyReportService
 from app.services.equipment_calib import EquipmentCalibService
 from app.services.quality_check import QualityCheckService
+from app.services.seal_register import SealRegisterService
+from app.services.proxy_pickup import ProxyPickupService
+from app.services.custody import audit_bag
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -88,6 +91,28 @@ def export_entries(
     )
 
 
+# ---- 附件袋交接（代领 / 交回 / 原库封签） ----
+# 固定的 /custody 路径必须在 /{module}/{entry_id} 之前注册，
+# 否则 R63 这类报告号会被动态路径当成 entry_id。
+
+@router.get("/custody/{report_no}")
+def custody_overview(report_no: str) -> dict[str, Any]:
+    """逐袋核对 R63 等报告的实物在谁手里、哪一环还没完成。"""
+    return SealRegisterService().custody_overview(report_no)
+
+
+@router.get("/custody/{report_no}/bag/{bag_no}")
+def custody_bag(report_no: str, bag_no: str) -> dict[str, Any]:
+    """单袋核对：实际领用人、库位、可用交回凭据。"""
+    return audit_bag(bag_no, report_no)
+
+
+@router.get("/proxy_pickup/{entry_id}/receipt")
+def pickup_receipt(entry_id: int) -> dict[str, Any]:
+    """档案员从已有回执查看办理时实际使用的授权和附件。"""
+    return ProxyPickupService().receipt_scope(entry_id)
+
+
 @router.get("/{module}/{entry_id}", response_model=dict)
 def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     service = require_service(module)
@@ -109,7 +134,8 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), payload.values)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
 
 
@@ -161,3 +187,5 @@ def quality_audit() -> dict[str, Any]:
     """全模块质量审计。"""
     service = QualityCheckService()
     return service.audit_all_modules()
+
+

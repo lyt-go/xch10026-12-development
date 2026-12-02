@@ -76,6 +76,39 @@
       </div>
     </div>
 
+    <!-- 附件袋交接核对 (封签登记/代领/归档 专属) -->
+    <div v-if="['seal_register', 'proxy_pickup', 'pickup_return', 'data_archive'].includes(meta.key)" class="dashboard-section custody-panel">
+      <h3>附件袋交接核对</h3>
+      <form class="custody-form" @submit.prevent="loadCustody(custodyReport)">
+        <input v-model="custodyReport" data-testid="custody-report" placeholder="输入报告编号，例如 R63" />
+        <button class="btn" type="submit" data-testid="custody-load">逐袋核对</button>
+      </form>
+      <div v-if="custodyDetail" class="custody-list">
+        <p class="custody-head">报告 {{ custodyDetail.report }}：原库在库 {{ custodyDetail.on_hand }} 袋</p>
+        <table class="data-table">
+          <thead>
+            <tr><th>附件袋号</th><th>实际领用人</th><th>实际库位</th><th>保管方</th><th>待办环节</th><th>可用交回凭据</th><th>盖章交回单</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="bag in custodyDetail.bags" :key="bag['附件袋号']" :data-testid="`custody-bag-${bag['附件袋号']}`">
+              <td>{{ bag['附件袋号'] }}</td>
+              <td>{{ bag['实际领用人'] || '—' }}</td>
+              <td>{{ bag['实际库位'] || '—' }}</td>
+              <td>{{ bag['保管方'] || '—' }}</td>
+              <td>{{ bag['待办环节'] || '已完成' }}</td>
+              <td>{{ bag['可用交回凭据'] || '无' }}</td>
+              <td>{{ bag['盖章交回单'] || '无' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="receiptDetail" class="receipt-panel" data-testid="receipt-panel">
+        <h4>回执办理范围</h4>
+        <p>授权报告：{{ receiptDetail.authorized_report }}；授权附件：{{ (receiptDetail.authorized_bags || []).join('、') }}</p>
+        <p>实际回执附件：{{ (receiptDetail.actual_bags || []).join('、') }}；回执核对：{{ receiptDetail.receipt_checked }}</p>
+      </div>
+    </div>
+
     <!-- 跨模块链路摘要面板 -->
     <div v-if="crossSummary" class="dashboard-section cross-chain-panel">
       <h3>跨模块链路摘要</h3>
@@ -129,6 +162,13 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'proxy_pickup'"
+              class="link"
+              type="button"
+              :data-testid="`receipt-${row.id}`"
+              @click.stop="openReceipt(row)"
+            >查看回执</button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -196,10 +236,11 @@ const {
   meta, rows, total, errorMessage, filters, filterFields,
   showCreate, creating, createValues, showCrossFeatures,
   crossSummary, selectedRow, rowCrossChain,
+  custodyReport, custodyDetail, receiptDetail,
   stats, statusSummary, boreholeProgress, stratumVisualData,
   testLinkageData, statusBadge,
   resetFilters, exportRows, openCreate, submitCreate,
-  runAction, loadCrossSummary, rowClick,
+  runAction, loadCrossSummary, loadCustody, openReceipt, rowClick, reload,
 } = useWorkbench(moduleKeyRef)
 </script>
 
@@ -235,7 +276,12 @@ const {
 .badge.pending { background: #fef3c7; color: #92400e; }
 
 .cross-chain-panel { background: #f0fdf4; border-color: #bbf7d0; }
-.chain-stats { display: flex; gap: 16px; flex-wrap: wrap; }
+
+.custody-panel { background: #fffbeb; border-color: #fde68a; }
+.custody-form { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.custody-form input { padding: 6px 10px; border: 1px solid #e5e7eb; border-radius: 6px; min-width: 220px; }
+.custody-head { font-size: 13px; color: #92400e; margin: 4px 0; font-weight: 600; }
+.receipt-panel { margin-top: 10px; padding: 10px; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 13px; }.chain-stats { display: flex; gap: 16px; flex-wrap: wrap; }
 .chain-item { font-size: 13px; color: #374151; }
 .chain-item.broken { color: #dc2626; font-weight: 600; }
 .children-list { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }

@@ -38,11 +38,24 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, unknown> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
+  return await response.json()
+}
+
+export async function fetchCustodyOverview(reportNo: string): Promise<any> {
+  const response = await request(`/api/custody/${encodeURIComponent(reportNo)}`)
+  if (!response.ok) throw new Error('附件袋交接核对失败')
+  return await response.json()
+}
+
+export async function fetchPickupReceipt(entryId: number): Promise<any> {
+  const response = await request(`/api/proxy_pickup/${entryId}/receipt`)
+  if (!response.ok) throw new Error('代领回执核对失败')
   return await response.json()
 }
 

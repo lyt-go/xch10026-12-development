@@ -8,6 +8,8 @@ import {
   runAction as applyAction,
   fetchCrossSummary,
   fetchCrossChain,
+  fetchCustodyOverview,
+  fetchPickupReceipt,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
@@ -25,13 +27,35 @@ export function useWorkbench(moduleKey: Ref<string>) {
   const showCrossFeatures = computed(() =>
     ['borehole_record', 'stratum_layer', 'soil_sample', 'lab_test',
      'in_situ_test', 'bearing_capacity', 'survey_report', 'project_register',
-     'profile_section', 'parameter_stat', 'quality_check', 'data_archive']
+     'profile_section', 'parameter_stat', 'quality_check', 'data_archive',
+     'seal_register', 'proxy_pickup', 'pickup_return']
      .includes(meta.key),
   )
 
   const crossSummary = ref<any>(null)
   const selectedRow = ref<EntryRow | null>(null)
   const rowCrossChain = ref<any>(null)
+  const custodyReport = ref('')
+  const custodyDetail = ref<any>(null)
+  const receiptDetail = ref<any>(null)
+
+  async function loadCustody(reportNo: string) {
+    errorMessage.value = ''
+    try {
+      custodyDetail.value = await fetchCustodyOverview(reportNo)
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '接交核对失败'
+    }
+  }
+
+  async function openReceipt(row: EntryRow) {
+    errorMessage.value = ''
+    try {
+      receiptDetail.value = await fetchPickupReceipt(Number(row.id))
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '回执核对失败'
+    }
+  }
 
   const stats = computed(() => [
     { label: meta.metrics[0], value: total.value },
@@ -148,7 +172,10 @@ export function useWorkbench(moduleKey: Ref<string>) {
   async function runAction(action: string, row: EntryRow) {
     errorMessage.value = ''
     try {
-      const result = await applyAction(meta.key, Number(row.id), action)
+      const values = Object.fromEntries(
+        (meta.actionFields?.[action] ?? []).map((field) => [field, row[field] ?? '']),
+      )
+      const result = await applyAction(meta.key, Number(row.id), action, values)
       if (!result.ok) throw new Error(result.message)
       await reload()
     } catch (error) {
@@ -213,6 +240,9 @@ export function useWorkbench(moduleKey: Ref<string>) {
     crossSummary,
     selectedRow,
     rowCrossChain,
+    custodyReport,
+    custodyDetail,
+    receiptDetail,
     stats,
     statusSummary,
     boreholeProgress,
@@ -225,6 +255,8 @@ export function useWorkbench(moduleKey: Ref<string>) {
     submitCreate,
     runAction,
     loadCrossSummary,
+    loadCustody,
+    openReceipt,
     rowClick,
     reload,
   }
